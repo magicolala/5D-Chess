@@ -7,7 +7,14 @@ interface Piece { type: PieceType; color: Color; }
 type Board = (Piece | null)[][];
 
 interface Position { l: number; t: number; x: number; y: number; }
-interface Timeline { id: number; boards: Board[]; startT: number; active: boolean; }
+interface Timeline { 
+  id: number; 
+  boards: Board[]; 
+  startT: number; 
+  active: boolean; 
+  parentTlId?: number; 
+  branchT?: number; 
+}
 
 const INITIAL_BOARD: Board = [
   [{type:'r',color:'b'},{type:'n',color:'b'},{type:'b',color:'b'},{type:'q',color:'b'},{type:'k',color:'b'},{type:'b',color:'b'},{type:'n',color:'b'},{type:'r',color:'b'}],
@@ -27,7 +34,14 @@ const INITIAL_BOARD: Board = [
         <div class="flex items-center gap-4">
           <h1 class="text-3xl font-bold text-purple-400">5D Chess</h1>
           <div class="h-8 w-px bg-gray-700 mx-2"></div>
-          <div class="text-xl">Turn: <span [class.text-white]="turn() === 'w'" [class.text-gray-400]="turn() === 'b'">{{ turn() === 'w' ? 'White' : 'Black' }}</span></div>
+          <div class="text-xl flex items-center gap-3">
+            <span>Turn: <span [class.text-white]="turn() === 'w'" [class.text-gray-400]="turn() === 'b'">{{ turn() === 'w' ? 'White' : 'Black' }}</span></span>
+            @if (gameResult()) {
+              <span class="px-2 py-0.5 bg-red-600 text-white text-xs font-black rounded animate-bounce shadow-[0_0_10px_rgba(220,38,38,0.5)]">
+                {{ gameResult() }}
+              </span>
+            }
+          </div>
         </div>
         
         <div class="flex gap-4 items-center">
@@ -39,21 +53,71 @@ const INITIAL_BOARD: Board = [
               <div class="w-2 h-2 bg-white rounded-full"></div>
             </button>
           </div>
-          <button (click)="endTurn()" class="px-4 py-2 bg-gray-700 hover:bg-gray-600 rounded font-bold text-xs transition-colors">Pass Turn</button>
+          <button (click)="endTurn()" 
+                  [disabled]="isCurrentPlayerInCheck()"
+                  class="px-4 py-2 bg-gray-700 hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed rounded font-bold text-xs transition-colors">
+            Pass Turn
+          </button>
           <button (click)="newGame()" class="px-4 py-2 bg-purple-600 hover:bg-purple-500 rounded font-bold transition-colors">New Game</button>
         </div>
       </div>
       
       <div class="flex-1 overflow-auto relative border border-gray-700 rounded-lg p-4 bg-gray-800">
+        <!-- SVG Layer for Arrows -->
+        <svg class="absolute top-0 left-0 w-full h-full pointer-events-none z-0" style="min-width: 100%; min-height: 100%">
+          <defs>
+            <marker id="arrowhead-purple" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orientation="auto">
+              <polygon points="0 0, 10 3.5, 0 7" fill="#a855f7" />
+            </marker>
+            <marker id="arrowhead-white" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orientation="auto">
+              <polygon points="0 0, 10 3.5, 0 7" fill="#ffffff" />
+            </marker>
+            <marker id="arrowhead-black" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orientation="auto">
+              <polygon points="0 0, 10 3.5, 0 7" fill="#000000" />
+            </marker>
+          </defs>
+
+          @for (tl of timelines(); track tl.id; let tlIdx = $index) {
+            @let color = getTimelineArrowColor(tl);
+            @let marker = 'url(#arrowhead-' + (tl.active ? 'purple' : (color === '#ffffff' ? 'white' : 'black')) + ')';
+            
+            <!-- Horizontal Arrows between boards -->
+            @for (board of tl.boards; track $index; let bIdx = $index) {
+              @if (bIdx < tl.boards.length - 1) {
+                <line [attr.x1]="64 + (tl.startT + bIdx) * 272 + 256" 
+                      [attr.y1]="tlIdx * 320 + 144" 
+                      [attr.x2]="64 + (tl.startT + bIdx + 1) * 272 - 8" 
+                      [attr.y2]="tlIdx * 320 + 144" 
+                      [attr.stroke]="color" 
+                      stroke-width="8" 
+                      [attr.marker-end]="marker" />
+              }
+            }
+
+            <!-- Branching Arrows -->
+            @if (tl.parentTlId !== undefined && tl.branchT !== undefined) {
+              @let parentIdx = getTimelineIndexById(tl.parentTlId);
+              @if (parentIdx !== -1) {
+                <path [attr.d]="getBranchPath(tl.branchT, parentIdx, tlIdx)" 
+                      [attr.stroke]="color" 
+                      stroke-width="4" 
+                      fill="none" 
+                      [attr.marker-end]="marker" />
+              }
+            }
+          }
+        </svg>
+
         <!-- Present Bar -->
-        <div class="absolute top-0 bottom-0 w-1 bg-purple-500/50 z-10 shadow-[0_0_10px_rgba(168,85,247,0.5)] transition-all duration-500"
+        <div class="absolute top-0 bottom-0 w-2 bg-gray-900 border-x border-purple-500/30 z-10 shadow-[0_0_15px_rgba(0,0,0,0.8)] transition-all duration-500"
              [style.left.px]="getPresentBarX()">
-          <div class="absolute -top-2 -left-8 bg-purple-600 text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-wider">Present</div>
+          <div class="h-full w-full bg-gradient-to-b from-purple-900/20 via-transparent to-purple-900/20"></div>
+          <div class="absolute -top-2 -left-8 bg-gray-900 border border-purple-500/50 text-purple-400 text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-wider shadow-lg">Present</div>
         </div>
 
-        <div class="flex flex-col gap-8 w-max relative">
+        <div class="flex flex-col gap-8 w-max relative z-10">
           @for (tl of timelines(); track tl.id) {
-            <div class="flex gap-4 items-center h-72">
+            <div class="flex gap-4 items-center h-64 my-4">
               <div class="w-12 text-center font-bold flex flex-col items-center" [ngClass]="tl.active ? 'text-purple-400' : 'text-gray-500'">
                 <span class="text-xs opacity-50">L</span>
                 <span>{{tl.id}}</span>
@@ -61,13 +125,13 @@ const INITIAL_BOARD: Board = [
               
               <!-- Empty space for startT -->
               @for (_ of [].constructor(tl.startT); track $index) {
-                <div class="w-64"></div>
+                <div class="w-64 h-64 flex-shrink-0 mr-4"></div>
               }
               
               @for (board of tl.boards; track $index; let boardIndex = $index) {
-                <div class="relative flex-shrink-0">
+                <div class="relative flex-shrink-0 w-64 h-64">
                   @if (board) {
-                    <div class="w-64 h-64 border-4 transition-all duration-300" 
+                    <div class="w-full h-full border-4 transition-all duration-300" 
                          [ngClass]="{
                            'border-white/80': (tl.startT + boardIndex) % 2 === 0, 
                            'border-black/80': (tl.startT + boardIndex) % 2 !== 0,
@@ -92,11 +156,12 @@ const INITIAL_BOARD: Board = [
                                  role="button"
                                  tabindex="0"
                                  [ngClass]="{
-                                   'bg-[#ebecd0]': (x + y) % 2 === 0 && !isSquareSelected(tl.id, tl.startT + boardIndex, x, y) && !isSquareHighlighted(tl.id, tl.startT + boardIndex, x, y),
-                                   'bg-[#779556]': (x + y) % 2 !== 0 && !isSquareSelected(tl.id, tl.startT + boardIndex, x, y) && !isSquareHighlighted(tl.id, tl.startT + boardIndex, x, y),
+                                   'bg-[#ebecd0]': (x + y) % 2 === 0 && !isSquareSelected(tl.id, tl.startT + boardIndex, x, y) && !isSquareHighlighted(tl.id, tl.startT + boardIndex, x, y) && !isKingInCheck(tl.id, tl.startT + boardIndex, x, y),
+                                   'bg-[#779556]': (x + y) % 2 !== 0 && !isSquareSelected(tl.id, tl.startT + boardIndex, x, y) && !isSquareHighlighted(tl.id, tl.startT + boardIndex, x, y) && !isKingInCheck(tl.id, tl.startT + boardIndex, x, y),
                                    'bg-yellow-400/80': isSquareSelected(tl.id, tl.startT + boardIndex, x, y),
                                    'bg-purple-500/60': isSquareHighlighted(tl.id, tl.startT + boardIndex, x, y) && !piece,
-                                   'bg-red-500/80': isSquareHighlighted(tl.id, tl.startT + boardIndex, x, y) && piece
+                                   'bg-red-500/80': isSquareHighlighted(tl.id, tl.startT + boardIndex, x, y) && piece,
+                                   'bg-red-600/80 animate-pulse': isKingInCheck(tl.id, tl.startT + boardIndex, x, y)
                                  }"
                                  (click)="onSquareClick(tl.id, tl.startT + boardIndex, x, y)"
                                  (keydown.enter)="onSquareClick(tl.id, tl.startT + boardIndex, x, y)">
@@ -189,9 +254,35 @@ export class App {
     this.animationsEnabled.update(v => !v);
   }
 
+  getTimelineArrowColor(tl: Timeline): string {
+    if (tl.active) return '#a855f7'; // Purple
+    const lastT = tl.startT + tl.boards.length - 1;
+    return lastT % 2 === 0 ? '#ffffff' : '#000000'; // White or Black
+  }
+
+  getTimelineIndexById(id: number): number {
+    return this.timelines().findIndex(t => t.id === id);
+  }
+
+  getBranchPath(branchT: number, parentIdx: number, childIdx: number): string {
+    const x1 = 64 + branchT * 272 + 128;
+    const y1 = parentIdx * 320 + 144;
+    const x2 = 64 + (branchT + 1) * 272;
+    const y2 = childIdx * 320 + 144;
+    
+    // Curved path from parent board to child timeline start
+    const cp1x = x1;
+    const cp1y = y1 + (childIdx > parentIdx ? 64 : -64);
+    const cp2x = x2 - 64;
+    const cp2y = y2;
+    
+    return `M ${x1} ${y1} C ${cp1x} ${cp1y}, ${cp2x} ${cp2y}, ${x2} ${y2}`;
+  }
+
   getPresentBarX(): number {
     const minT = this.minLastT();
-    return 48 + (minT * 256) + (minT * 16) + 128;
+    // 64px (label + gap) + (minT * 272px (board + gap)) + 128px (half board)
+    return 64 + (minT * 272) + 128;
   }
 
   isBoardInFuture(l: number, t: number): boolean {
@@ -215,12 +306,156 @@ export class App {
     return board.map(row => row.map(p => p ? { ...p } : null));
   }
 
-  getBoard(l: number, t: number): Board | null {
-    const tl = this.timelines().find(t => t.id === l);
+  getBoard(l: number, t: number, tls: Timeline[] = this.timelines()): Board | null {
+    const tl = tls.find(t => t.id === l);
     if (!tl) return null;
     const idx = t - tl.startT;
     if (idx < 0 || idx >= tl.boards.length) return null;
     return tl.boards[idx];
+  }
+
+  isCheck(color: Color, tls: Timeline[] = this.timelines()): boolean {
+    const opponentColor = color === 'w' ? 'b' : 'w';
+    
+    // 1. Find all kings of 'color' on the LATEST boards of each timeline
+    const kings: Position[] = [];
+    for (const tl of tls) {
+      if (tl.boards.length === 0) continue;
+      const bIdx = tl.boards.length - 1;
+      const t = tl.startT + bIdx;
+      const board = tl.boards[bIdx];
+      board.forEach((row, y) => {
+        row.forEach((piece, x) => {
+          if (piece && piece.type === 'k' && piece.color === color) {
+            kings.push({ l: tl.id, t, x, y });
+          }
+        });
+      });
+    }
+
+    if (kings.length === 0) return false;
+
+    // 2. Check if any opponent piece on a board where it's THEIR turn can reach any king
+    for (const tl of tls) {
+      if (tl.boards.length === 0) continue;
+      const bIdx = tl.boards.length - 1;
+      const t = tl.startT + bIdx;
+      
+      // Is it the opponent's turn on this board?
+      const isOpponentTurn = (t % 2 === 0 && opponentColor === 'w') || (t % 2 !== 0 && opponentColor === 'b');
+      if (!isOpponentTurn) continue;
+
+      const board = tl.boards[bIdx];
+      for (let y = 0; y < 8; y++) {
+        for (let x = 0; x < 8; x++) {
+          const piece = board[y][x];
+          if (piece && piece.color === opponentColor) {
+            const moves = this.calculatePseudoLegalMoves({ l: tl.id, t, x, y }, piece, tls);
+            if (moves.some(m => kings.some(k => k.l === m.l && k.t === m.t && k.x === m.x && k.y === m.y))) {
+              return true;
+            }
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  isCurrentPlayerInCheck = computed(() => {
+    return this.isCheck(this.turn());
+  });
+
+  gameResult = computed(() => {
+    const inCheck = this.isCurrentPlayerInCheck();
+    const activeBoards = this.activeBoards();
+    if (activeBoards.length === 0) return inCheck ? 'CHECK!' : null;
+
+    let hasLegalMove = false;
+    for (const tl of activeBoards) {
+      const t = tl.startT + tl.boards.length - 1;
+      const board = tl.boards[tl.boards.length - 1];
+      for (let y = 0; y < 8; y++) {
+        for (let x = 0; x < 8; x++) {
+          const piece = board[y][x];
+          if (piece && piece.color === this.turn()) {
+            const moves = this.calculateLegalMoves({ l: tl.id, t, x, y }, piece);
+            if (moves.length > 0) {
+              hasLegalMove = true;
+              break;
+            }
+          }
+        }
+        if (hasLegalMove) break;
+      }
+      if (hasLegalMove) break;
+    }
+
+    if (!hasLegalMove) {
+      return inCheck ? 'CHECKMATE!' : 'STALEMATE!';
+    }
+    return inCheck ? 'CHECK!' : null;
+  });
+
+  kingsInCheck = computed(() => {
+    const tls = this.timelines();
+    const checkedKings = new Set<string>();
+    
+    const findKings = (color: Color) => {
+      const kings: Position[] = [];
+      for (const tl of tls) {
+        if (tl.boards.length === 0) continue;
+        const bIdx = tl.boards.length - 1;
+        const t = tl.startT + bIdx;
+        const board = tl.boards[bIdx];
+        board.forEach((row, y) => {
+          row.forEach((piece, x) => {
+            if (piece && piece.type === 'k' && piece.color === color) {
+              kings.push({ l: tl.id, t, x, y });
+            }
+          });
+        });
+      }
+      return kings;
+    };
+
+    const checkKings = (color: Color) => {
+      const kings = findKings(color);
+      if (kings.length === 0) return;
+      const opponentColor = color === 'w' ? 'b' : 'w';
+      
+      for (const tl of tls) {
+        if (tl.boards.length === 0) continue;
+        const bIdx = tl.boards.length - 1;
+        const t = tl.startT + bIdx;
+        const isOpponentTurn = (t % 2 === 0 && opponentColor === 'w') || (t % 2 !== 0 && opponentColor === 'b');
+        if (!isOpponentTurn) continue;
+
+        const board = tl.boards[bIdx];
+        for (let y = 0; y < 8; y++) {
+          for (let x = 0; x < 8; x++) {
+            const piece = board[y][x];
+            if (piece && piece.color === opponentColor) {
+              const moves = this.calculatePseudoLegalMoves({ l: tl.id, t, x, y }, piece, tls);
+              for (const m of moves) {
+                for (const k of kings) {
+                  if (m.l === k.l && m.t === k.t && m.x === k.x && m.y === k.y) {
+                    checkedKings.add(`${k.l},${k.t},${k.x},${k.y}`);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    };
+
+    checkKings('w');
+    checkKings('b');
+    return checkedKings;
+  });
+
+  isKingInCheck(l: number, t: number, x: number, y: number): boolean {
+    return this.kingsInCheck().has(`${l},${t},${x},${y}`);
   }
 
   isBoardActive(l: number, t: number): boolean {
@@ -291,11 +526,61 @@ export class App {
   }
 
   calculateLegalMoves(pos: Position, piece: Piece): Position[] {
+    const pseudoMoves = this.calculatePseudoLegalMoves(pos, piece);
+    return pseudoMoves.filter(to => {
+      const simulatedTls = this.simulateMove(pos, to);
+      return !this.isCheck(piece.color, simulatedTls);
+    });
+  }
+
+  simulateMove(from: Position, to: Position): Timeline[] {
+    const timelines = this.timelines().map(tl => ({
+      ...tl,
+      boards: tl.boards.map(b => this.cloneBoard(b))
+    }));
+
+    const fromTlIndex = timelines.findIndex(tl => tl.id === from.l);
+    const fromTl = timelines[fromTlIndex];
+    const fromBoard = fromTl.boards[from.t - fromTl.startT];
+    const piece = fromBoard[from.y][from.x]!;
+
+    const targetTl = timelines.find(tl => tl.id === to.l);
+    if (!targetTl) return timelines;
+    const targetBoard = targetTl.boards[to.t - targetTl.startT];
+    if (!targetBoard) return timelines;
+
+    const newBoard = this.cloneBoard(targetBoard);
+    newBoard[to.y][to.x] = piece;
+
+    if (from.l === to.l && from.t === to.t) {
+      newBoard[from.y][from.x] = null;
+      fromTl.boards.push(newBoard);
+    } else {
+      const newTlId = Math.max(...timelines.map(t => t.id)) + 1;
+      const presentBoard = this.cloneBoard(fromBoard);
+      presentBoard[from.y][from.x] = null;
+      fromTl.boards.push(presentBoard);
+      
+      const newTl: Timeline = {
+        id: newTlId,
+        boards: [newBoard],
+        startT: to.t + 1,
+        active: true,
+        parentTlId: from.l,
+        branchT: to.t
+      };
+      timelines.push(newTl);
+    }
+
+    return timelines;
+  }
+
+  calculatePseudoLegalMoves(pos: Position, piece: Piece, tls: Timeline[] = this.timelines()): Position[] {
     const moves: Position[] = [];
     const { l, t, x, y } = pos;
 
     const getPieceAt = (nl: number, nt: number, nx: number, ny: number): Piece | null | undefined => {
-      const board = this.getBoard(nl, nt);
+      const board = this.getBoard(nl, nt, tls);
       if (!board) return undefined;
       if (nx < 0 || nx > 7 || ny < 0 || ny > 7) return undefined;
       return board[ny][nx];
@@ -484,7 +769,9 @@ export class App {
         id: newTlId,
         boards: [newBoard],
         startT: to.t + 1,
-        active: true
+        active: true,
+        parentTlId: from.l,
+        branchT: to.t
       };
       timelines.push(newTl);
     }
